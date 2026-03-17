@@ -252,7 +252,7 @@ export const api = {
   },
 
   ingest: {
-    file: (file: File, collectionId: number) => {
+    file: (file: File, collectionId: number): Promise<{ doc_id: number; status: string; chunk_count: number }> => {
       const form = new FormData();
       form.append("file", file);
       form.append("collection_id", String(collectionId));

@@ -94,7 +94,12 @@ export default function CollectionsPage() {
   const [editName, setEditName] = useState("");
   const [urlInput, setUrlInput] = useState("");
   const [ingesting, setIngesting] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: string;
+    done: number;
+    total: number;
+    results: Array<{ name: string; ok: boolean; chunks?: number }>;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadCollections = () => api.collections.list().then(setCollections).catch(console.error);
@@ -139,18 +144,26 @@ export default function CollectionsPage() {
     if (!selected || !e.target.files?.length) return;
     const files = Array.from(e.target.files);
     setIngesting(true);
-    setUploadProgress({ done: 0, total: files.length });
+    const results: Array<{ name: string; ok: boolean; chunks?: number }> = [];
     try {
       for (let i = 0; i < files.length; i++) {
-        await api.ingest.file(files[i], selected.id);
-        setUploadProgress({ done: i + 1, total: files.length });
+        const file = files[i];
+        setUploadProgress({ current: file.name, done: i, total: files.length, results: [...results] });
+        try {
+          const res = await api.ingest.file(file, selected.id);
+          results.push({ name: file.name, ok: true, chunks: res?.chunk_count });
+        } catch {
+          results.push({ name: file.name, ok: false });
+        }
+        setUploadProgress({ current: file.name, done: i + 1, total: files.length, results: [...results] });
       }
       loadDocs(selected.id);
       loadCollections();
     } finally {
       setIngesting(false);
-      setUploadProgress(null);
       if (fileRef.current) fileRef.current.value = "";
+      // Keep results visible for 4 seconds then clear
+      setTimeout(() => setUploadProgress(null), 4000);
     }
   };
 
@@ -314,12 +327,61 @@ export default function CollectionsPage() {
                   onClick={() => fileRef.current?.click()}
                   disabled={ingesting}
                 >
-                  {uploadProgress
-                    ? `Uploading ${uploadProgress.done + 1} of ${uploadProgress.total}…`
-                    : "Upload Files"}
+                  {ingesting ? "Uploading…" : "Upload Files"}
                 </button>
               </div>
             </div>
+
+            {/* Upload progress panel */}
+            {uploadProgress && (
+              <div style={{
+                marginBottom: "1.5rem",
+                background: "#f8fafc",
+                border: "1px solid #e0e6f0",
+                borderRadius: 8,
+                padding: "0.9rem 1rem",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6, fontSize: 12, color: "#555" }}>
+                  <span>
+                    {ingesting
+                      ? `Uploading: ${uploadProgress.current}`
+                      : `Done — ${uploadProgress.results.filter(r => r.ok).length} of ${uploadProgress.total} succeeded`}
+                  </span>
+                  <span style={{ color: "#888" }}>{uploadProgress.done} / {uploadProgress.total}</span>
+                </div>
+                <div style={{ height: 6, background: "#e0e6f0", borderRadius: 3, marginBottom: 10 }}>
+                  <div style={{
+                    height: "100%",
+                    width: `${(uploadProgress.done / uploadProgress.total) * 100}%`,
+                    background: ingesting ? "#2d6ee8" : uploadProgress.results.every(r => r.ok) ? "#27ae60" : "#e67e22",
+                    borderRadius: 3,
+                    transition: "width 0.2s",
+                  }} />
+                </div>
+                {uploadProgress.results.map((r, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 3 }}>
+                    <span style={{ color: r.ok ? "#27ae60" : "#c0392b", fontWeight: 700 }}>
+                      {r.ok ? "✓" : "✗"}
+                    </span>
+                    <span style={{ color: "#444", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {r.name}
+                    </span>
+                    {r.ok && r.chunks !== undefined && (
+                      <span style={{ color: "#888", flexShrink: 0 }}>{r.chunks} chunk{r.chunks !== 1 ? "s" : ""}</span>
+                    )}
+                    {!r.ok && <span style={{ color: "#c0392b", flexShrink: 0 }}>failed</span>}
+                  </div>
+                ))}
+                {ingesting && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#2d6ee8" }}>
+                    <span>⋯</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {uploadProgress.current}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* URL ingestion */}
             <div style={{ display: "flex", gap: 8, marginBottom: "1.5rem" }}>
