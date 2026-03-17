@@ -1,0 +1,16 @@
+{
+  "status": "approved",
+  "project": "Yacht Advisor",
+  "description": "AI-powered yacht purchase evaluation and recommendation system",
+  "prd": "PRD.md",
+  "spec": "SPECIFICATION.md",
+  "strategy": "full",
+  "stack": {
+    "backend": "Python / FastAPI",
+    "frontend": "TypeScript / React (Vite)",
+    "database": "PostgreSQL",
+    "vector_store": "ChromaDB",
+    "ai": "Anthropic Claude claude-sonnet-4-6"
+  },
+  "date": "2026-03-17"
+}

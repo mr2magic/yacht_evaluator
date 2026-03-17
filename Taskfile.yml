@@ -1,0 +1,160 @@
+version: '3'
+
+dotenv:
+  - secrets/secrets.env
+
+vars:
+  BACKEND_DIR: backend
+  FRONTEND_DIR: frontend
+  VENV: backend/.venv
+  PYTHON: backend/.venv/bin/python
+  PIP: backend/.venv/bin/pip
+
+tasks:
+
+  # ── Setup ──────────────────────────────────────────────────────────────────
+
+  install:
+    desc: Install all dependencies (backend + frontend)
+    cmds:
+      - task: install:backend
+      - task: install:frontend
+
+  install:backend:
+    desc: Install backend Python dependencies
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - python3 -m venv .venv
+      - .venv/bin/pip install -q -e ".[dev]"
+
+  install:frontend:
+    desc: Install frontend npm dependencies
+    dir: "{{.FRONTEND_DIR}}"
+    cmds:
+      - npm install
+
+  # ── Run ────────────────────────────────────────────────────────────────────
+
+  run:
+    desc: Start all services (DB, backend, frontend)
+    deps: [run:db]
+    cmds:
+      - task: run:backend &
+      - task: run:frontend
+
+  run:db:
+    desc: Start PostgreSQL via Docker Compose
+    cmds:
+      - docker compose up -d db
+
+  run:backend:
+    desc: Start FastAPI backend (dev, with reload)
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
+
+  run:frontend:
+    desc: Start Vite dev server
+    dir: "{{.FRONTEND_DIR}}"
+    cmds:
+      - npm run dev
+
+  # ── Database ───────────────────────────────────────────────────────────────
+
+  db:migrate:
+    desc: Run Alembic migrations
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/alembic upgrade head
+
+  db:migration:
+    desc: Generate a new Alembic migration (use MSG=<name>)
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/alembic revision --autogenerate -m "{{.MSG}}"
+
+  db:seed:
+    desc: Seed checklist data from SQL file
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/python -m app.seed
+
+  # ── Daemon (survive terminal close) ────────────────────────────────────────
+
+  daemon:start:
+    desc: Start backend as a persistent launchd daemon (survives terminal close)
+    cmds:
+      - docker context use desktop-linux
+      - docker compose up -d db
+      - launchctl load -w ~/Library/LaunchAgents/com.yacht-advisor.backend.plist
+      - echo "Backend daemon started. Logs at /tmp/yacht-advisor-backend.log"
+
+  daemon:stop:
+    desc: Stop the persistent backend daemon
+    cmds:
+      - launchctl unload ~/Library/LaunchAgents/com.yacht-advisor.backend.plist
+      - echo "Backend daemon stopped."
+
+  daemon:status:
+    desc: Show backend daemon status and recent logs
+    cmds:
+      - launchctl list com.yacht-advisor.backend 2>/dev/null || echo "Daemon not running"
+      - tail -20 /tmp/yacht-advisor-backend.log 2>/dev/null || echo "No log file yet"
+
+  # ── Quality ────────────────────────────────────────────────────────────────
+
+  check:
+    desc: "Run all quality checks: fmt, lint, type, test (MUST pass before commit)"
+    cmds:
+      - task: fmt
+      - task: lint
+      - task: type
+      - task: test
+
+  fmt:
+    desc: Format backend code with ruff
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/ruff format .
+
+  lint:
+    desc: Lint backend code with ruff
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/ruff check .
+
+  type:
+    desc: Type-check backend with mypy
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/mypy app
+
+  test:
+    desc: Run backend tests with pytest
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/pytest
+
+  test:coverage:
+    desc: Run tests and show coverage report
+    dir: "{{.BACKEND_DIR}}"
+    cmds:
+      - .venv/bin/pytest --cov=app --cov-report=html --cov-report=term-missing
+
+  # ── Build ──────────────────────────────────────────────────────────────────
+
+  build:
+    desc: Build frontend for production
+    dir: "{{.FRONTEND_DIR}}"
+    cmds:
+      - npm run build
+
+  # ── Clean ──────────────────────────────────────────────────────────────────
+
+  clean:
+    desc: Remove build artifacts and caches
+    cmds:
+      - rm -rf backend/.venv backend/__pycache__ backend/.mypy_cache backend/.ruff_cache
+      - rm -rf backend/.pytest_cache backend/htmlcov backend/.coverage
+      - rm -rf frontend/node_modules frontend/dist
+      - docker compose down -v
